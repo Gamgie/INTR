@@ -11,7 +11,9 @@ import type { KdriveImport } from '$lib/types';
 // POST { restore: [fileId] } : remet des fichiers de la corbeille à leur place.
 // POST { upload: [documentId] } : recrée l'original d'un document à partir de la copie de l'app.
 // POST { moves: [{ fileId, to, name }] } : déplace et renomme des fichiers du dossier source.
-// POST { folders: [{ path, name }] } : renomme un dossier du dossier source (chemin depuis sa racine).
+// POST { folders: [{ path, name?, to? }] } : renomme un dossier (name) ou le déplace dans un autre
+// dossier (to), chemins depuis la racine du dossier source ; aucun nom déjà pris n'est écrasé.
+// POST { removeEmpty: [path] } : met à la corbeille un dossier, seulement s'il est vide.
 // GET ?dir=2027/12 : le contenu d'un seul dossier, sans parcourir toute l'arborescence.
 
 /** Le dossier au bout d'un chemin relatif au dossier source, sans rien créer. */
@@ -91,7 +93,8 @@ export const POST: RequestHandler = async ({ request }) => {
 		restore?: number[];
 		upload?: string[];
 		moves?: { fileId: number; to: string; name: string }[];
-		folders?: { path: string; name: string }[];
+		folders?: { path: string; name?: string; to?: string }[];
+		removeEmpty?: string[];
 	};
 	const results: unknown[] = [];
 
@@ -99,19 +102,39 @@ export const POST: RequestHandler = async ({ request }) => {
 		try {
 			const sourceId = parseFolderId((await readData()).settings.kdriveSourceFolder);
 			if (!sourceId) throw new Error('Aucun dossier source réglé.');
-			const id = await findDirectory(access, sourceId, folder.path);
+			const parts = folder.path
+				.split('/')
+				.map((part) => part.trim())
+				.filter(Boolean);
+			const id = await findDirectory(access, sourceId, parts.join('/'));
 			if (!id || id === sourceId) throw new Error(`Dossier introuvable : ${folder.path}`);
-			const name = folder.name.replace(/[\\/:*?"<>|]+/g, ' ').trim();
-			const parentPath = folder.path.split('/').filter(Boolean).slice(0, -1).join('/');
-			const parentId = (await findDirectory(access, sourceId, parentPath)) ?? sourceId;
-			if ((await access.client.list(parentId)).some((item) => item.name === name)) {
-				throw new Error(`Le nom « ${name} » est déjà pris dans ce dossier.`);
+			const name = (folder.name ?? parts.at(-1) ?? '').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+			const parentParts =
+				folder.to === undefined
+					? parts.slice(0, -1)
+					: folder.to
+							.split('/')
+							.map((part) => part.trim())
+							.filter(Boolean);
+			let parentId: number = sourceId;
+			for (const part of parentParts)
+				parentId = Number((await access.client.ensureDirectory(parentId, part)).id);
+			if (parentId === id) throw new Error('Un dossier ne peut pas aller dans lui-même.');
+			const siblings = (await access.client.list(parentId)).filter(
+				(item) => Number(item.id) !== id
+			);
+			if (siblings.some((item) => item.name === name)) {
+				throw new Error(
+					`Le nom « ${name} » est déjà pris dans ${parentParts.join('/') || 'la racine'}.`
+				);
 			}
-			await access.client.rename(id, name);
-			results.push({ path: folder.path, renamed: true, name });
-			// Les chemins notés pour les fichiers importés suivent le nouveau nom.
-			const before = folder.path.split('/').filter(Boolean).join('/');
-			const after = [...folder.path.split('/').filter(Boolean).slice(0, -1), name].join('/');
+			const info = await access.client.info(id);
+			if (Number(info?.parent_id) !== parentId) await access.client.move(id, parentId);
+			if (parts.at(-1) !== name) await access.client.rename(id, name);
+			const before = parts.join('/');
+			const after = [...parentParts, name].join('/');
+			results.push({ path: before, moved: true, to: after });
+			// Les chemins notés pour les fichiers importés suivent le dossier.
 			await mutateData((current) => {
 				for (const record of current.kdriveImports) {
 					if (record.path.startsWith(`${before}/`))
@@ -121,7 +144,27 @@ export const POST: RequestHandler = async ({ request }) => {
 		} catch (cause) {
 			results.push({
 				path: folder.path,
-				renamed: false,
+				moved: false,
+				message: cause instanceof Error ? cause.message : String(cause)
+			});
+		}
+	}
+
+	for (const path of (body.removeEmpty ?? []).slice(0, 10)) {
+		try {
+			const sourceId = parseFolderId((await readData()).settings.kdriveSourceFolder);
+			if (!sourceId) throw new Error('Aucun dossier source réglé.');
+			const id = await findDirectory(access, sourceId, path);
+			if (!id || id === sourceId) throw new Error(`Dossier introuvable : ${path}`);
+			const entries = await access.client.list(id);
+			if (entries.length)
+				throw new Error(`Dossier non vide (${entries.length} éléments) : rien n'est supprimé.`);
+			await access.client.trash(id);
+			results.push({ path, trashed: true });
+		} catch (cause) {
+			results.push({
+				path,
+				trashed: false,
 				message: cause instanceof Error ? cause.message : String(cause)
 			});
 		}
