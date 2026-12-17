@@ -258,7 +258,8 @@ try {
 			return parts.join('/');
 		};
 		const stored = [...kdrive.nodes.values()].find((node) => node.type === 'file' && node.name.startsWith('[CT] 2026-05-03'));
-		assert.ok(stored && pathOf(stored).startsWith('2026/05/'), `fichier dans kDrive (${stored && pathOf(stored)})`);
+		// Année en cours à la racine, années passées dans « Archive » : selon la date du jour.
+		assert.ok(stored && /^(Archive\/)?2026\/05\//.test(pathOf(stored)), `fichier dans kDrive (${stored && pathOf(stored)})`);
 		const data = await (await call('/api/data')).json();
 		assert.ok(data.kdriveImports.some((record) => record.fileId === stored.id), 'noté comme importé');
 

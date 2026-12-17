@@ -73,6 +73,8 @@ try {
 	const statsData = { ...base(), companies: [], projects: [], documents: [], futureContracts: [], kdriveImports: [] };
 	statsData.settings = { ...statsData.settings, targetHours: 507, annex: 'Annexe 8', minDailyAllowance: 31.96, pmss: 4005, cumulPmssMultiplier: 1.18, referenceStartDate: '2026-01-01' };
 	statsData.contracts = ['2024-03-01', '2025-10-01', '2026-02-01', '2026-09-01'].map(contract);
+	// Année 2026 choisie explicitement : le test ne dépend pas de la date du jour.
+	statsData.settings.activePeriodId = 'year:2026';
 	const realNow = Date.now;
 	const reference = stats.calculateReference(statsData);
 	assert.equal(reference.contractCount, 2, `seulement 2026 (${reference.contractCount})`);
