@@ -108,7 +108,9 @@ export function buildYearHistory(data: AppData, today = new Date()): YearHistory
 			}))
 			.sort((a, b) => b.hours - a.hours);
 		const totalIncome = entry.netSalary + entry.realIndemnity + entry.congeSpectacle;
-		const months = elapsedMonths(year.start, year.end, today);
+		// Une année finie compte 12 mois : ses ARE couvrent 12 mois civils (décembre à novembre),
+		// même quand les dates anniversaire la raccourcissent un peu (2025 : 11,5 mois).
+		const months = year.isCurrent ? elapsedMonths(year.start, year.end, today) : 12;
 		return {
 			...entry,
 			annexes: annexSplit(contractList),
